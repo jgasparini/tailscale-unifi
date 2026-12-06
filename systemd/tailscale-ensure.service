@@ -1,0 +1,11 @@
+[Unit]
+Description=Reinstall Tailscale after UniFi firmware update
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+ExecStart=/data/tailscale/ensure-installed.sh
+
+[Install]
+WantedBy=multi-user.target

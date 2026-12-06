@@ -1,0 +1,27 @@
+// Example Tailscale access policy for a UniFi router running Tailscale.
+// Replace 192.168.1.1 with your router's LAN IP.
+// If your policy file is already customised, merge these parts in rather than pasting over it.
+{
+  // Who is allowed to apply each tag to a machine
+  "tagOwners": {
+    "tag:udr":      ["autogroup:admin"],
+    "tag:grok-bot": ["autogroup:admin"]
+  },
+
+  "grants": [
+    // People's own devices: full access, as before
+    { "src": ["autogroup:member"], "dst": ["*"], "ip": ["*"] },
+
+    // The bot: only the router's web interface
+    { "src": ["tag:grok-bot"], "dst": ["192.168.1.1/32"], "ip": ["tcp:443"] }
+  ],
+
+  "ssh": [
+    {
+      "action": "check",
+      "src":    ["autogroup:member"],
+      "dst":    ["autogroup:self"],
+      "users":  ["autogroup:nonroot", "root"]
+    }
+  ]
+}
