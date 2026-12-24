@@ -158,7 +158,7 @@ If the `grep` shows anything else, run the `sed` line from Step 5a first. Either
 
 ## Step 7: Test it
 
-1. On the router, run `tailscale status` and check it shows as connected. Then run `ls -l /data/tailscale/tailscaled.state`. If the file is missing, the router will be logged out at its next reboot, so go back to Step 5a.
+1. On the router, run `tailscale status` and check it shows as connected. Then run `ls -l /data/tailscale/tailscaled.state`. If the file is missing, the router will be logged out at its next reboot, so follow [these steps](#if-you-set-this-up-before-the-restart-was-added-to-step-5a) to move it across.
 2. On a phone, turn Wi-Fi off and Tailscale on, then browse to `https://192.168.1.1`. If the UniFi login page loads, it's working.
 
 ## Giving one service restricted access
