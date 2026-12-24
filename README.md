@@ -88,18 +88,22 @@ The two downloads add Tailscale's signing key and repository, so the package can
 
 ## Step 5: Make it survive firmware updates
 
-A firmware update removes the package and anything else outside `/data` and `/etc`. These steps keep Tailscale's identity and signing key in `/data`, and add a boot job that reinstalls the package if it's missing.
+A firmware update removes the package and anything else outside `/data` and `/etc`. These steps keep Tailscale's identity in `/data`, along with copies of the files needed to reinstall it, and add a boot job that reinstalls the package if it's missing.
 
-**5a. Keep Tailscale's state and key in `/data`**
+**5a. Keep Tailscale's state and set-up files in `/data`**
 
 ```sh
 mkdir -p /data/tailscale
-cp /usr/share/keyrings/tailscale-archive-keyring.gpg /data/tailscale/
 sed -i 's|^FLAGS=.*|FLAGS="--state=/data/tailscale/tailscaled.state"|' /etc/default/tailscaled
-systemctl enable --now tailscaled
+cp /usr/share/keyrings/tailscale-archive-keyring.gpg /etc/apt/sources.list.d/tailscale.list /data/tailscale/
+cp /etc/default/tailscaled /data/tailscale/tailscaled.default
+systemctl enable tailscaled
+systemctl restart tailscaled
 ```
 
-With the state file in `/data`, the router rejoins your tailnet as the same machine after a reinstall, without logging in again.
+With the state file in `/data`, the router rejoins your tailnet as the same machine after a reinstall, without logging in again. The restart matters: installing the package already started Tailscale, and it only picks up the new location when it restarts.
+
+If you change `/etc/default/tailscaled` later, copy it to `/data/tailscale/tailscaled.default` again.
 
 **5b. Add the reinstall script and boot job**
 
@@ -109,14 +113,37 @@ curl -fsSL https://raw.githubusercontent.com/jgasparini/tailscale-unifi/main/scr
 chmod +x /data/tailscale/ensure-installed.sh
 
 curl -fsSL https://raw.githubusercontent.com/jgasparini/tailscale-unifi/main/systemd/tailscale-ensure.service \
-  -o /etc/systemd/system/tailscale-ensure.service
+  -o /data/tailscale/tailscale-ensure.service
+cp /data/tailscale/tailscale-ensure.service /etc/systemd/system/
 systemctl daemon-reload
 systemctl enable tailscale-ensure.service
 ```
 
 Read both files before you install them. They're short. If you'd rather not download them, copy their contents from this repo by hand to the same paths.
 
-> **Caveat:** the community reports that `/etc` survives UniFi firmware updates, but Ubiquiti doesn't document it. Check after the first update (see [After every firmware update](#after-every-firmware-update)).
+If the internet connection isn't up when the router boots, the job tries again every minute, up to 30 times.
+
+> **Caveat:** the community reports that `/etc` survives UniFi firmware updates, but Ubiquiti doesn't document it. If the boot job itself is wiped, nothing runs at boot, but running the script once by hand puts everything back. Check after the first update (see [After every firmware update](#after-every-firmware-update)).
+
+### If you set this up before the restart was added to Step 5a
+
+Earlier versions of this guide left Tailscale's identity in `/var/lib/tailscale`, so the router would be logged out at its next reboot. Check **before rebooting**:
+
+```sh
+ls -l /data/tailscale/tailscaled.state
+```
+
+If that file is missing, connect over the home network (not over Tailscale, which this interrupts) and move the identity across:
+
+```sh
+grep '^FLAGS=' /etc/default/tailscaled   # must show --state=/data/tailscale/tailscaled.state
+systemctl stop tailscaled
+cp -p /var/lib/tailscale/tailscaled.state /data/tailscale/
+systemctl start tailscaled
+tailscale status
+```
+
+If the `grep` shows anything else, run the `sed` line from Step 5a first. Either way, then repeat the `cp` lines from Step 5a and all of Step 5b to get the current script and boot job.
 
 ## Step 6: Connect the router to your tailnet
 
@@ -131,7 +158,7 @@ Read both files before you install them. They're short. If you'd rather not down
 
 ## Step 7: Test it
 
-1. On the router, run `tailscale status` and check it shows as connected.
+1. On the router, run `tailscale status` and check it shows as connected. Then run `ls -l /data/tailscale/tailscaled.state`. If the file is missing, the router will be logged out at its next reboot, so go back to Step 5a.
 2. On a phone, turn Wi-Fi off and Tailscale on, then browse to `https://192.168.1.1`. If the UniFi login page loads, it's working.
 
 ## Giving one service restricted access
@@ -139,7 +166,12 @@ Read both files before you install them. They're short. If you'd rather not down
 Use this when something automated, such as a bot that manages the network, needs to reach the router.
 
 1. In UniFi, create a dedicated local user or API key for the service, with the lowest role that still does the job. Don't reuse your own account. A separate credential can be revoked on its own.
-2. Install Tailscale on the machine that runs the service and tag it with `tailscale up --advertise-tags=tag:grok-bot`. The policy from Step 1 then lets it reach the router's web interface on port 443 and nothing else.
+2. Install Tailscale on the machine that runs the service and tag it:
+   ```sh
+   tailscale up --advertise-tags=tag:grok-bot --accept-routes
+   ```
+   The policy from Step 1 then lets it reach the router's web interface on port 443 and nothing else. Linux machines ignore advertised routes unless you add `--accept-routes`, so without it the bot can't reach `192.168.1.1` over Tailscale. The flag accepts every route advertised on your tailnet, not just this one.
+3. From that machine, run `curl -kI https://192.168.1.1` and check you get a response.
 
 A service hosted entirely in someone else's cloud can't join your tailnet. It has to run on a machine you control that has Tailscale installed.
 
@@ -147,7 +179,7 @@ A service hosted entirely in someone else's cloud can't join your tailnet. It ha
 
 1. SSH in and run `tailscale status`.
 2. If Tailscale is missing, run `/data/tailscale/ensure-installed.sh`.
-3. Check that `/etc/systemd/system/tailscale-ensure.service` still exists, and reinstall it from Step 5b if it's gone.
+3. Check that `/etc/systemd/system/tailscale-ensure.service` still exists. If it's gone, run the same script, which puts it back.
 
 If you end up fixing it by hand after every update, consider the community [SierraSoftworks/tailscale-unifi](https://github.com/SierraSoftworks/tailscale-unifi) script instead. It installs the same official Tailscale package but handles the reinstall through its own boot hook.
 
@@ -158,8 +190,10 @@ If you end up fixing it by hand after every update, consider the community [Sier
 | `-bash: /mnt/data/tailscale/tailscale: No such file or directory` | An alias or PATH entry left over from an old community install (UniFi OS 1.x era) | Use `/usr/bin/tailscale`. Run `unalias tailscale; hash -r` to clear it for the session. Find the leftover line with `grep -rs "mnt/data/tailscale" /root /etc/profile /etc/profile.d /etc/bash.bashrc` and delete it. Check `ls /data/on_boot.d` and `systemctl list-unit-files \| grep -i tailscale` for old boot scripts or services, and review them before removing anything. |
 | `tailscale up` rejects the tags | Tags not yet defined in the policy file | Complete Step 1, then repeat Step 6. |
 | Connected, but `https://192.168.1.1` doesn't load remotely | Route not approved | Approve it under the router's Edit route settings in the admin console. |
+| The bot can't reach `https://192.168.1.1`, but your phone can | The bot's machine is ignoring advertised routes (the Linux default) | Run `tailscale set --accept-routes` on that machine. |
+| Router logged out after a reboot | Tailscale's identity wasn't stored in `/data` | Run `systemctl restart tailscaled` and check that `systemctl status tailscaled` shows `--state=/data/tailscale/tailscaled.state`. If not, repeat Step 5a. Then repeat Step 6. |
 | Router dropped off the tailnet after a few months | Key expiry still on | Log in again with `tailscale up`, then disable key expiry. |
-| Tailscale gone after a firmware update | Package removed by the update | Run `/data/tailscale/ensure-installed.sh`. |
+| Tailscale gone after a firmware update | Package removed by the update | Run `/data/tailscale/ensure-installed.sh`. If it fails, `journalctl -u tailscale-ensure` shows what happened at boot. |
 
 ## Removing it
 

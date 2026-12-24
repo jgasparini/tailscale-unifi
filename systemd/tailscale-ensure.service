@@ -2,10 +2,16 @@
 Description=Reinstall Tailscale after UniFi firmware update
 After=network-online.target
 Wants=network-online.target
+# Together with RestartSec, allows up to 30 attempts an hour, then gives up until the next boot
+StartLimitIntervalSec=3600
+StartLimitBurst=30
 
 [Service]
 Type=oneshot
 ExecStart=/data/tailscale/ensure-installed.sh
+# The internet connection may not be up yet, so keep trying
+Restart=on-failure
+RestartSec=60
 
 [Install]
 WantedBy=multi-user.target
